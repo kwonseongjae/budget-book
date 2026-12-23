@@ -38,7 +38,7 @@ def test_owner_guards_and_token_renewal_rule():
     assert "getUserLock()" in _fn(files["meritz"], "refreshMeritz")
     assert "slot_().stock" in _fn(files["meritz"], "onEditMeritz")
     assert "if (!sh) return;" in _fn(files["meritz"], "writeAllStatus_")
-    assert "r.code !== 'EGW00200' && r.code !== '5766' && !renewed" in files["meritz"]
+    assert "r.code !== 'EGW00200' && r.code !== '5766' && r.code !== 'NET' && !renewed" in files["meritz"]
     assert ".slice(0, 100)" in _fn(files["meritz"], "refreshMeritz")
 
 

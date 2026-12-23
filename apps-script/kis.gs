@@ -54,7 +54,7 @@ function getKisToken_(p, key, secret, force) {
   var saved = p.getProperty(KPROP.token);
   if (!force && saved && tokenFresh(Number(p.getProperty(KPROP.exp)), now)) return { token: saved };
   var req = buildKisToken(key, secret);
-  var t = parseKisToken(UrlFetchApp.fetch(req.url, req.options).getContentText(), now);
+  var t = parseKisToken(fetchText_(req), now);
   if (t.token) {
     p.setProperty(KPROP.token, t.token);
     p.setProperty(KPROP.exp, String(t.expiresAt));
@@ -65,7 +65,7 @@ function getKisToken_(p, key, secret, force) {
 function fetchKis_(token, key, secret, acct) {
   var req = buildKisBalance(token, key, secret, acct);
   for (var attempt = 0; attempt < 3; attempt++) {
-    var r = parseKisBalance(UrlFetchApp.fetch(req.url, req.options).getContentText());
+    var r = parseKisBalance(fetchText_(req));
     if (r.kind !== 'throttled') return r;
     Utilities.sleep(1000);
   }

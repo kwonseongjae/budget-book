@@ -147,7 +147,7 @@ function refreshMeritz_(ss) {
   var renewed = false;
   MERITZ_ORDER.forEach(function (name) {
     var r = fetchQuery_(name, token.token, mac);
-    if (r.kind === 'error' && r.code !== 'EGW00200' && r.code !== '5766' && !renewed) { // 토큰 문제일 수 있음 — 갱신당 한 번만 새로 받는다
+    if (r.kind === 'error' && r.code !== 'EGW00200' && r.code !== '5766' && r.code !== 'NET' && !renewed) { // 토큰 문제일 수 있음 — 갱신당 한 번만 새로 받는다
       renewed = true;
       var fresh = getToken_(p, key, secret, true);
       if (fresh.token) {
@@ -161,12 +161,30 @@ function refreshMeritz_(ss) {
   writeResults_(ss, res);
 }
 
+// 접속이 잠깐 끊기면 3초 간격으로 3번까지 시도한다 (메리츠·한투 공용). 실행 제한 6분 전에 결과를 적도록 3분 뒤에는 더 부르지 않는다.
+var FETCH_DEADLINE = Date.now() + 180000; // 전역은 실행할 때마다 새로 계산된다
+
+function fetchText_(req) {
+  var last = new Error('접속 지연으로 이번 갱신에서 건너뜀');
+  for (var attempt = 0; attempt < 3 && Date.now() < FETCH_DEADLINE; attempt++) {
+    if (attempt) Utilities.sleep(3000);
+    try { return UrlFetchApp.fetch(req.url, req.options).getContentText(); } catch (err) { last = err; }
+  }
+  throw last;
+}
+
+function netError_(err) {
+  return '접속 실패: ' + safeErrorText(err.message).slice(0, 100);
+}
+
 function getToken_(p, key, secret, force) {
   var now = Date.now();
   var saved = p.getProperty(PROP.token);
   if (!force && saved && tokenFresh(Number(p.getProperty(PROP.exp)), now)) return { token: saved };
   var req = buildTokenRequest(key, secret);
-  var t = parseToken(UrlFetchApp.fetch(req.url, req.options).getContentText(), now);
+  var text;
+  try { text = fetchText_(req); } catch (err) { return { error: netError_(err) }; }
+  var t = parseToken(text, now);
   if (t.token) {
     p.setProperty(PROP.token, t.token);
     p.setProperty(PROP.exp, String(t.expiresAt));
@@ -177,7 +195,9 @@ function getToken_(p, key, secret, force) {
 function fetchQuery_(name, token, mac) {
   var req = buildGet(MERITZ_PATHS[name], token, mac);
   for (var attempt = 0; attempt < 4; attempt++) {
-    var r = parseResponse(UrlFetchApp.fetch(req.url, req.options).getContentText(), name !== 'valuation');
+    var text;
+    try { text = fetchText_(req); } catch (err) { return { kind: 'error', code: 'NET', msg: netError_(err), data: null }; }
+    var r = parseResponse(text, name !== 'valuation');
     if (r.kind !== 'throttled') return r;
     Utilities.sleep(1000);
   }
