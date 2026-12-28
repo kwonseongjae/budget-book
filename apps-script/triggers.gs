@@ -1,6 +1,13 @@
 /* 시트 연결부 — 판단 로직은 logic.gs. 모바일에서도 동작하도록 체크박스(onEdit)와 시간 트리거만 사용. */
 
 function onEdit(e) {
+  var name = e.range.getSheet().getName();
+  var action = handleBookEdit(e);
+  if (name === '내역' || (name === '월급분담표' && e.range.getRow() + e.range.getNumRows() > 29)
+      || ['quick', 'sms', 'favorite'].indexOf(action) >= 0) syncSplit(e.source);
+}
+
+function handleBookEdit(e) {
   var range = e.range;
   var action = routeEdit({
     sheet: range.getSheet().getName(), row: range.getRow(), col: range.getColumn(),
@@ -21,6 +28,7 @@ function onEdit(e) {
   if (action.type === 'month') moveMonth(e.source, action.sheet, action.choice);
   if (action.type === 'memo') applyMemoSuggest(e.source, action.row);
   if (action.type === 'rate') applyRates(e.source, action.row, action.row, action.overwrite);
+  return action.type;
 }
 
 // 환율 고정: 내역 외화 줄의 N(적용 환율)을 입력 시점 환율로 채운다. 환율표는 설정 G:H(실시간).
@@ -340,6 +348,7 @@ function dailyJob() {
   var errors = runSteps([
     ['반복', function () { runRecurring(ss); }],
     ['환율 고정', function () { fixRates(ss); }],
+    ['월급분담표', function () { syncSplit(ss); }],
     ['카드 대금', function () { payCards(ss); }],
     ['예산 알림', function () { runAlerts(ss); }],
     ['순자산 기록', function () { recordNetWorth(ss); }],
@@ -533,4 +542,33 @@ function setupTriggers() {
   ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
   ScriptApp.newTrigger('dailyJob').timeBased().everyDays(1).atHour(6).create();
   setupMeritzTriggers();
+}
+
+function syncSplit(ss) {
+  var plan = ss.getSheetByName('월급분담표');
+  if (!plan) return;
+  var lock = LockService.getDocumentLock();
+  lock.waitLock(10000);
+  try {
+    SpreadsheetApp.flush();
+    var input = plan.getRange('A28:Z79').getValues();
+    var book = ss.getSheetByName('내역'), settings = ss.getSheetByName('설정');
+    var next = nextEmptyRow(book.getRange(1, 1, book.getMaxRows(), 1).getValues());
+    var txns = next > 2 ? book.getRange(2, 1, next - 2, 12).getValues() : [];
+    var people = settings.getRange('E2:E3').getValues().map(function (r) { return r[0]; });
+    var changes = splitChanges(input, txns, people, settings.getRange('J2').getValue() || 1);
+    var add = [];
+    changes.forEach(function (change) {
+      if (!change.row) add.push(change.txn);
+      else if (!change.txn) book.getRange(change.row, 1, 1, TXN_COLS).clearContent();
+      else book.getRange(change.row, 1, 1, TXN_COLS).setValues([change.txn]);
+    });
+    if (add.length) {
+      if (next + add.length - 1 > book.getMaxRows()) book.insertRowsAfter(book.getMaxRows(), add.length);
+      book.getRange(next, 1, add.length, TXN_COLS).setValues(add);
+    }
+    SpreadsheetApp.flush();
+  } finally {
+    lock.releaseLock();
+  }
 }

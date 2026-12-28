@@ -289,6 +289,14 @@ test('isDuplicateTxn: 금액·카테고리·통화·달이 다르거나 메모�
   assert.equal(ctx.isDuplicateTxn([kye], [D(10, 24), '신랑', '지출', '계모임', '', 'IBK기업은행', '', 50000, 'KRW', '현희가족 계모임'], D(10, 24)), false);
 });
 
+test('반복 청약: 사용자만 다르면 별건, 같은 사용자 재등록은 중복', () => {
+  const a = [D(12, 1), '신부', '저축', '주택청약', '', '은행', '', 100000, 'KRW', '주택청약'];
+  const b = [...a];
+  b[1] = '신랑';
+  assert.equal(ctx.isDuplicateTxn([a], b, D(12, 10)), false);
+  assert.equal(ctx.isDuplicateTxn([a, b], b, D(12, 10)), true);
+});
+
 test('isDuplicateTxn: 원화 칸이 비어 있는 옛 내역은 원화로 본다', () => {
   const hist = [[D(10, 6), '신랑', '지출', '구독비', '', '삼성카드', '', 7890, '', '쿠팡']];
   assert.equal(ctx.isDuplicateTxn(hist, REC, D(10, 16)), true);
@@ -335,6 +343,13 @@ test('takeDuplicate: 이미 있는 같은 건은 하나씩만 소모 — 같은 
   const two = [T(10, 5, 4500, '스타벅스'), T(10, 5, 4500, '스타벅스 강남')];
   assert.equal(ctx.takeDuplicate(two, T(10, 5, 4500, '스타벅스')), true);
   assert.equal(ctx.takeDuplicate(two, T(10, 5, 4500, '스타벅스')), true);    // 다시 붙여넣은 둘 다 건너뜀
+});
+
+test('takeDuplicate: 분담표 조정행 뒤의 실제 거래도 중복 검사한다', () => {
+  const adjustment = T(10, 5, 4500, '점심', { 4: '분담표:202610:15' });
+  const pool = [adjustment, T(10, 5, 4500, '식당')];
+  assert.equal(ctx.takeDuplicate(pool, T(10, 5, 4500, '식당')), true);
+  assert.deepEqual(pool, [adjustment]);
 });
 
 test('takeDuplicate: 날짜·금액·통화·메모가 다르면 다른 건, 메모가 둘 다 비면 결제수단이 같을 때만', () => {

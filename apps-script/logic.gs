@@ -265,7 +265,7 @@ function isDateValue(x) {
 }
 
 // 반복 중복 방지: 이번 달 내역(rows, A:J 줄)에 같은 건이 이미 있으면 true.
-// 같은 건 = 카테고리·금액·통화가 같고 메모가 서로 포함(2글자 이상). 메모 없는 내역은 판단 불가라 제외.
+// 같은 건 = 사용자·카테고리·금액·통화가 같고 메모가 서로 포함(2글자 이상). 메모 없는 내역은 판단 불가라 제외.
 // 금액·카테고리만 같은 계모임 둘처럼 메모가 다르면 다른 건이다.
 function isDuplicateTxn(rows, txn, today) {
   var m = normMemo(txn[9]);
@@ -273,6 +273,7 @@ function isDuplicateTxn(rows, txn, today) {
   var cur = String(txn[8]).trim().toUpperCase();
   return rows.some(function (r) {
     if (Object.prototype.toString.call(r[0]) !== '[object Date]' || calendarYm(r[0]) !== calendarYm(today)) return false;
+    if (r[1] !== txn[1] || /^분담표:/.test(r[4])) return false;
     var cm = normMemo(r[9]);
     var rc = isBlank(r[8]) ? 'KRW' : String(r[8]).trim().toUpperCase();
     return cm.length >= 2 && r[3] === txn[3] && Number(r[7]) === Number(txn[7]) && rc === cur
@@ -458,6 +459,7 @@ function takeDuplicate(pool, txn) {
     var r = pool[i];
     if (!isDate(r[0]) || !sameDay(r[0], txn[0]) || Number(r[7]) !== Number(txn[7])) continue;
     if ((isBlank(r[8]) ? 'KRW' : String(r[8]).trim().toUpperCase()) !== cur) continue;
+    if (/^분담표:/.test(r[4])) continue;
     var cm = normMemo(r[9]);
     var memoMatch = cm.length >= 2 && m.length >= 2 && (cm.indexOf(m) !== -1 || m.indexOf(cm) !== -1);
     var bothBlank = !cm && !m && !isBlank(txn[5]) && r[5] === txn[5];
@@ -477,6 +479,7 @@ function cancelTarget(rows, p) {
   var cancelDay = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
   var best = -1;
   rows.forEach(function (r, i) {
+    if (/^분담표:/.test(r[4])) return false;
     var cm = normMemo(r[9]);
     var rc = isBlank(r[8]) ? 'KRW' : String(r[8]).trim().toUpperCase();
     if (!isDate(r[0]) || r[0] > new Date(cancelDay.getFullYear(), cancelDay.getMonth(), cancelDay.getDate(), 23, 59, 59)) return;
@@ -713,4 +716,65 @@ function runSteps(steps) {
     try { s[1](); } catch (e) { errors.push(s[0] + ': ' + String(e && e.message || e)); }
   });
   return errors;
+}
+
+// 월급분담표 B:Z 순서. 월별 총액과 실제 거래의 차이만 별도 행으로 기록한다.
+var SPLIT_CATEGORIES = ['관리비','가스비','주거비','보험비','교통비','계모임','주택청약','통신비','구독비','통신비','기타','월급1','월급2','용돈','용돈','식비','생활용품','적금','적금',
+  '주택청약','보험비','교통비','계모임','교통비','통신비'];
+
+function splitItem(t, people) {
+  var cat = t[3], memo = String(t[9] || '');
+  if (cat === '월급1' || cat === '월급2') return t[2] === '수입' && people.indexOf(t[1]) >= 0 ? 11 + people.indexOf(t[1]) : -1;
+  if (cat === '관리비' && /가스/.test(memo)) return 1;
+  if (cat === '통신비' && /인터넷/.test(memo)) return 9;
+  if (['주택청약','보험비','교통비','계모임','통신비'].indexOf(cat) >= 0) {
+    if (cat === '교통비' && /유류|주유/.test(memo)) return 21;
+    if (t[1] === people[1]) return SPLIT_CATEGORIES.lastIndexOf(cat);
+    if (t[1] !== people[0]) return -1;
+  }
+  if (cat === '용돈') return people.indexOf(t[1]) < 0 ? -1 : 13 + people.indexOf(t[1]);
+  if (cat === '식비' && !/점심/.test(memo)) return -1;
+  if (cat === '기타' && !/정수기/.test(memo)) return -1;
+  if (cat === '적금') return /여행/.test(memo) ? 17 : /자동차보험/.test(memo) ? 18 : -1;
+  return SPLIT_CATEGORIES.indexOf(cat);
+}
+
+function splitChanges(plan, txns, people, startDay) {
+  var wanted = {}, totals = {}, existing = {}, changes = [];
+  plan.slice(1).forEach(function (row, index) {
+    if (row[0] !== shiftYm(202610, index)) throw Error('월급분담표 귀속월 확인');
+    row.slice(1).forEach(function (value, i) {
+      if (isBlank(value)) return;
+      if (!Number.isFinite(value) || value < 0) throw Error('월별 금액 확인');
+      wanted[row[0] + ':' + i] = value;
+    });
+  });
+  txns.forEach(function (t, j) {
+    var tag = /^분담표:(\d{6}:\d+)$/.exec(t[4]);
+    if (tag && /^\[월급분담표\] /.test(t[9])) {
+      if (existing[tag[1]]) throw Error('분담표 조정행 중복');
+      existing[tag[1]] = j + 2;
+      return;
+    }
+    if (!t[0] || !t[11] || t[2] === '이체') return;
+    var key = t[11] + ':' + splitItem(t, people);
+    if (!(key in wanted) || isBlank(t[7])) return;
+    if (!Number.isFinite(t[10])) throw Error('내역 원화금액 확인');
+    totals[key] = (totals[key] || 0) + t[10];
+  });
+  Object.keys(wanted).forEach(function (key) {
+    var parts = key.split(':'), ym = Number(parts[0]), i = Number(parts[1]);
+    var delta = wanted[key] - (totals[key] || 0);
+    if (Math.abs(delta) < 0.000001) return;
+    var person = people[i >= 19 || [12,14,15,16,18].indexOf(i) >= 0 ? 1 : 0];
+    var type = i === 11 || i === 12 ? '수입' : [6,17,18,19].indexOf(i) >= 0 ? '저축' : '지출';
+    var date = new Date(Math.floor(ym / 100), ym % 100 - 1, startDay);
+    var txn = [date, person, type, SPLIT_CATEGORIES[i], '분담표:' + key, '', '', delta, 'KRW', '[월급분담표] ' + plan[0][i + 1]];
+    var row = existing[key];
+    if (row) txn[5] = txns[row - 2][5];  // 사용자가 지정한 결제수단은 유지한다.
+    if (!row || JSON.stringify(txns[row - 2].slice(0, 10)) !== JSON.stringify(txn)) changes.push({row: row, txn: txn});
+    delete existing[key];
+  });
+  Object.keys(existing).forEach(function (k) { changes.push({row: existing[k]}); });
+  return changes;
 }
